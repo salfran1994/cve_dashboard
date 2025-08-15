@@ -1,0 +1,136 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Live CVE Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root { --card-b: #ddd; --muted:#666; }
+    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 1100px; }
+    .grid { display: grid; gap: 1rem; grid-template-columns: 1fr; }
+    @media (min-width: 900px) { .grid { grid-template-columns: 2fr 1fr; } }
+    .card { padding: 1rem; border: 1px solid var(--card-b); border-radius: 12px; background:#fff; }
+    label { font-weight: 600; }
+    input, button { padding: .5rem .75rem; border-radius: 8px; border: 1px solid #ccc; background:#fff; }
+    button { cursor: pointer; }
+    .btn { border: 0; background:#111; color:#fff; }
+    .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+    .kpis { display: flex; gap: 1rem; flex-wrap: wrap; margin: .75rem 0; }
+    .kpi { background:#f7f7f7; padding: .75rem 1rem; border-radius:10px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align:left; padding:6px; border-bottom:1px solid #eee; }
+
+    /* Charts */
+    .chart-container { position: relative; width: 100%; height: 240px; }
+    .chart-container.tall { height: 300px; }
+    .chart-scroll { overflow-x: auto; }
+    .chart-scroll .chart-container { min-width: 720px; }
+
+    /* Loading overlay */
+    .loading {
+      position: fixed; inset: 0; background: rgba(255,255,255,.5);
+      display: none; align-items: center; justify-content: center;
+      z-index: 9999; backdrop-filter: blur(1px);
+    }
+    .spinner {
+      width: 36px; height: 36px; border-radius: 50%;
+      border: 3px solid #bbb; border-top-color: #111; animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .muted { color: var(--muted); }
+    .range-buttons button { border: 0; background:#eee; }
+    .range-buttons button.active { background:#111; color:#fff; }
+  </style>
+</head>
+<body>
+  <h1>Live CVE Dashboard</h1>
+
+  <div class="row">
+    <div class="range-buttons row" id="rangeBtns">
+      <button data-days="7">7d</button>
+      <button data-days="30" class="active">30d</button>
+      <button data-days="90">90d</button>
+      <button data-days="120">120d</button>
+    </div>
+    <label for="days" class="muted">Days:</label>
+    <input id="days" type="number" value="30" min="1" max="120" style="width:80px">
+    <label for="q">Keyword:</label>
+    <input id="q" type="text" placeholder="e.g., Fortinet, Cisco, OpenSSL" style="min-width:220px">
+    <button id="load" class="btn">Load</button>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><strong id="kpi-rows">0</strong><div>Total rows</div></div>
+    <div class="kpi"><strong id="kpi-unique">0</strong><div>Unique CVEs</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>Vulnerabilities per day</h3>
+      <div class="chart-container tall"><canvas id="chartDaily"></canvas></div>
+      <div class="muted" id="noDaily" style="display:none">No data for this range.</div>
+    </div>
+    <div class="card">
+      <h3>Severity distribution</h3>
+      <div class="chart-container"><canvas id="chartSeverity"></canvas></div>
+      <div class="muted" id="noSev" style="display:none">No data for this range.</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:1rem;">
+    <h3>Attack vector distribution</h3>
+    <div class="chart-container"><canvas id="chartVector"></canvas></div>
+    <div class="muted" id="noVec" style="display:none">No data for this range.</div>
+  </div>
+
+  <div class="grid" style="margin-top:1rem;">
+    <div class="card">
+      <h3>Top Vendors</h3>
+      <div class="chart-scroll"><div class="chart-container"><canvas id="chartVendors"></canvas></div></div>
+      <div class="muted" id="noVendors" style="display:none">No vendor data.</div>
+    </div>
+    <div class="card">
+      <h3>Top Products</h3>
+      <div class="chart-scroll"><div class="chart-container"><canvas id="chartProducts"></canvas></div></div>
+      <div class="muted" id="noProducts" style="display:none">No product data.</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:1rem;">
+    <h3>Score live CVEs with my model</h3>
+    <div class="row" style="margin:.5rem 0;">
+      <button id="score" class="btn">Score with my model</button>
+      <button id="downloadCsv" type="button">Download scored CSV</button>
+      <small class="muted">Uses your saved model.joblib</small>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h4>NVD vs Model — Severity counts</h4>
+        <div class="chart-container"><canvas id="chartCompare"></canvas></div>
+        <div class="muted" id="noCompare" style="display:none">No data to compare for this window.</div>
+      </div>
+      <div class="card">
+        <h4>Top 20 scored CVEs (sample)</h4>
+        <div style="overflow:auto; max-height:360px;">
+          <table id="scoreTable">
+            <thead>
+              <tr>
+                <th>CVE</th><th>Published</th><th>Vector</th>
+                <th>NVD Severity</th><th>Model Severity</th><th>Confidence</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <small class="muted">API returns up to 200 rows; table previews 20.</small>
+      </div>
+    </div>
+  </div>
+
+  <div class="loading" id="loading"><div class="spinner"></div></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="/static/dashboard.js?v=4"></script>
+</body>
+</html>
